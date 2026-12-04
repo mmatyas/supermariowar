@@ -15,6 +15,7 @@ struct PlayerSkin: public Blob {
 struct Player {
     std::string     name;
     NetPeer*        network_client;
+    uint64_t        steamID; // Steam identity reported by the game client, or 0
 
     uint32_t        currentRoomID;
     bool            isPlaying;

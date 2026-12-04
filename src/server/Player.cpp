@@ -26,6 +26,7 @@ Player::Player()
 
     name = "Anonymous";
     network_client = NULL;
+    steamID = 0;
 
     joinTime = time_now();
     lastActivityTime = joinTime;

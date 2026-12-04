@@ -66,7 +66,7 @@ struct ServerInfo : MessageHeader {
 };
 
 struct ClientConnection : MessageHeader {
-    char    playerName[NET_MAX_PLAYER_NAME_LENGTH];
+    char        playerName[NET_MAX_PLAYER_NAME_LENGTH];
 
     ClientConnection()
         : MessageHeader(NET_REQUEST_CONNECT)
@@ -85,6 +85,21 @@ struct ClientConnection : MessageHeader {
         this->playerName[NET_MAX_PLAYER_NAME_LENGTH - 1] = '\0';
     }
 #endif
+};
+
+// Optional extension sent after NET_RESPONSE_CONNECT_OK. Older lobby servers
+// ignore this unknown package type, so the existing 0.5 protocol stays intact.
+struct SteamIdentity : MessageHeader {
+    // MessageHeader is three bytes; reserve the alignment gap explicitly so
+    // the packet never transmits uninitialized padding before the 64-bit ID.
+    uint8_t reserved[5];
+    uint64_t steamID;
+
+    SteamIdentity(uint64_t id = 0)
+        : MessageHeader(NET_NOTICE_STEAM_ID)
+        , reserved{ 0, 0, 0, 0, 0 }
+        , steamID(id)
+    {}
 };
 
 struct ClientDisconnection : MessageHeader {
@@ -256,32 +271,43 @@ struct StartRoom : MessageHeader {
 */
 
 struct GameHostInfo : MessageHeader {
+    uint8_t reserved[1]; // explicit legacy alignment byte
     uint32_t host;
-    // port is SERVER_PORT + 1
+    uint64_t steamID; // non-zero when the game host accepts Steam P2P connections
+    // port is SERVER_PORT + 1 for the legacy ENet transport
 
-    GameHostInfo(uint32_t gh_address)
+    GameHostInfo(uint32_t gh_address, uint64_t gh_steamID = 0)
         : MessageHeader(NET_L2P_GAMEHOST_INFO)
+        , reserved{ 0 }
         , host(gh_address)
+        , steamID(gh_steamID)
     {}
 };
 
 struct PlayerInfo : MessageHeader {
-    uint32_t host[3]; // 3 clients for a game host
+    uint8_t reserved1[1]; // explicit legacy alignment byte
+    uint32_t host[3]; // 3 clients for a game host (legacy ENet address)
     uint16_t port[3];
+    uint8_t reserved2[2]; // explicit alignment before the SteamID array
+    uint64_t steamID[3]; // preferred P2P identity; 0 means use host+port
 
     PlayerInfo()
         : MessageHeader(NET_L2G_CLIENTS_INFO)
+        , reserved1{ 0 }
+        , reserved2{ 0, 0 }
     {
         memset(host, 0, sizeof(uint32_t) * 3);
         memset(port, 0, sizeof(uint16_t) * 3);
+        memset(steamID, 0, sizeof(uint64_t) * 3);
     }
 
-    void setPlayer(uint8_t playerNum, uint32_t p_host, uint16_t p_port)
+    void setPlayer(uint8_t playerNum, uint32_t p_host, uint16_t p_port, uint64_t p_steamID = 0)
     {
         assert(playerNum < 3);
 
         host[playerNum] = p_host;
         port[playerNum] = p_port;
+        steamID[playerNum] = p_steamID;
     }
 };
 

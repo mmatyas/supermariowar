@@ -276,7 +276,7 @@ void Room::sendStartSignal()
 
 
     NetPeer* gh_netclient = gamehost->network_client;
-    NetPkgs::GameHostInfo pkg_to_players(gh_netclient->addressHost());
+    NetPkgs::GameHostInfo pkg_to_players(gh_netclient->addressHost(), gamehost->steamID);
 
     printf("  pkg->players: [%u:%u]\n", pkg_to_players.host, NET_GAMEHOST_PORT);
 
@@ -293,7 +293,7 @@ void Room::sendStartSignal()
                 NetPeer* client = players[p]->network_client;
                 assert(client != gh_netclient);
 
-                pkg_to_gh.setPlayer(playerIndex, client->addressHost(), client->addressPort());
+                pkg_to_gh.setPlayer(playerIndex, client->addressHost(), client->addressPort(), players[p]->steamID);
                 players[p]->sendData(&pkg_to_players, sizeof(NetPkgs::GameHostInfo));
                 playerIndex++;
             }

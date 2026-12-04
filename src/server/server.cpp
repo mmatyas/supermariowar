@@ -171,6 +171,14 @@ void SMWServer::onReceive(NetPeer& client, const uint8_t* data, size_t dataLengt
             playerConnectsServer(playerID, data, dataLength);
             break;
 
+        case NET_NOTICE_STEAM_ID:
+            if (dataLength == sizeof(NetPkgs::SteamIdentity) && players.count(playerID)) {
+                NetPkgs::SteamIdentity package;
+                memcpy(&package, data, sizeof(package));
+                players[playerID].steamID = package.steamID;
+            }
+            break;
+
         case NET_REQUEST_LEAVE_SERVER:
             playerLeavesRoom(playerID);
             break;

@@ -24,6 +24,7 @@
 #define NET_RESPONSE_CONNECT_DENIED         13
 #define NET_RESPONSE_CONNECT_SERVERFULL     14
 #define NET_RESPONSE_CONNECT_NAMETAKEN      15
+#define NET_NOTICE_STEAM_ID                 16 // Optional client capability; old lobby servers safely ignore it
 
 #define NET_REQUEST_ROOM_LIST               20
 #define NET_RESPONSE_NO_ROOMS               21
