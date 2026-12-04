@@ -10,6 +10,13 @@
 
 extern CResourceManager* rm;
 
+namespace {
+const char* displayServerName(const std::string& hostname)
+{
+    return hostname == "steam:friends" ? "Steam Friends (invite)" : hostname.c_str();
+}
+}
+
 
 UI_NetServersMenu::UI_NetServersMenu()
     : UI_Menu()
@@ -31,13 +38,13 @@ UI_NetServersMenu::UI_NetServersMenu()
 
     for (unsigned iServer = 0; iServer < netplay.savedServers.size(); iServer++) {
         ServerAddress* host = &netplay.savedServers[iServer];
-        miNetServersScroll->Add(host->hostname, "");
+        miNetServersScroll->Add(displayServerName(host->hostname), "");
     }
 
     miNetServersSelectButton = new MI_Button(&rm->spr_selectfield, 70, 200, "Selected Server", 640 - 2 * 70);
     miNetServersSelectButton->SetCode(MENU_CODE_TO_NET_SERVERLIST);
     if (netplay.savedServers.size() > 0)
-        miNetServersSelectedHostText = new MI_Text(netplay.savedServers[netplay.selectedServerIndex].hostname.c_str(), 640 - 90, 205, 0, true, TextAlign::RIGHT);
+        miNetServersSelectedHostText = new MI_Text(displayServerName(netplay.savedServers[netplay.selectedServerIndex].hostname), 640 - 90, 205, 0, true, TextAlign::RIGHT);
     else
         miNetServersSelectedHostText = new MI_Text("(none)", 640 - 90, 205, 0, true, TextAlign::RIGHT);
 
@@ -91,7 +98,7 @@ UI_NetServersMenu::UI_NetServersMenu()
 void UI_NetServersMenu::Refresh()
 {
     if (netplay.savedServers.size() > 0) {
-        const char* nethostname = netplay.savedServers[netplay.selectedServerIndex].hostname.c_str();
+        const char* nethostname = displayServerName(netplay.savedServers[netplay.selectedServerIndex].hostname);
         miNetServersSelectedHostText->SetText(nethostname);
     }
 }
@@ -101,11 +108,11 @@ void UI_NetServersMenu::RefreshScroll()
     miNetServersScroll->Clear();
     for (unsigned iServer = 0; iServer < netplay.savedServers.size(); iServer++) {
         ServerAddress* host = &netplay.savedServers[iServer];
-        miNetServersScroll->Add(host->hostname, "");
+        miNetServersScroll->Add(displayServerName(host->hostname), "");
     }
 
     if (netplay.savedServers.size() > 0)
-        miNetServersSelectedHostText->SetText(netplay.savedServers[netplay.selectedServerIndex].hostname.c_str());
+        miNetServersSelectedHostText->SetText(displayServerName(netplay.savedServers[netplay.selectedServerIndex].hostname));
     else
         miNetServersSelectedHostText->SetText("(none)");
 }

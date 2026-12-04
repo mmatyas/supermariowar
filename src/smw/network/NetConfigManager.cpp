@@ -78,6 +78,8 @@ void read_servers(const toml::value& config)
             }
 
             const std::string& address_str = servers[i].as_string();
+            if (address_str == "steam:friends")
+                continue; // Re-created automatically when Steam is active.
             if (address_str.length() < 8 || address_str.length() > 250) {
                 printf("[net][warning] %s: server #%lu is invalid\n", CONFIG_FILENAME, i + 1);
                 continue;
@@ -113,8 +115,10 @@ void NetConfigManager::save()
 
     std::vector<std::string> servers;
     servers.reserve(netplay.savedServers.size());
-    for (const ServerAddress& server : netplay.savedServers)
-        servers.push_back(server.hostname);
+    for (const ServerAddress& server : netplay.savedServers) {
+        if (server.hostname != "steam:friends")
+            servers.push_back(server.hostname);
+    }
 
     const toml::value content = toml::table {
         { "player_name", netplay.myPlayerName },

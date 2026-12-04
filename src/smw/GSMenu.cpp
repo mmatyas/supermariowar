@@ -388,6 +388,8 @@ void MenuState::onEnterState()
 
 void MenuState::update()
 {
+    net_pollSteamCallbacks();
+
     if (netplay.active)
         netplay.client.update();
 

@@ -85,7 +85,7 @@ void UI_NetEditServersMenu::ReloadScroll()
     miServerScroll->ClearItems();
     for (unsigned iServer = 0; iServer < netplay.savedServers.size(); iServer++) {
         ServerAddress* host = &netplay.savedServers[iServer];
-        miServerScroll->Add(host->hostname);
+        miServerScroll->Add(host->hostname == "steam:friends" ? "Steam Friends (invite)" : host->hostname);
     }
 }
 
@@ -165,6 +165,8 @@ void UI_NetEditServersMenu::onPressDelete()
 void UI_NetEditServersMenu::onEntrySelect()
 {
     assert(netplay.savedServers.size() > miServerScroll->CurrentIndex());
+    if (netplay.savedServers[miServerScroll->CurrentIndex()].hostname == "steam:friends")
+        return; // This virtual entry is managed by Steam availability.
 
     switch (currentState) {
     case EDIT:
