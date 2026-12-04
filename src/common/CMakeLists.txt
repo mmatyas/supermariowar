@@ -1,100 +1,23 @@
-add_library(CommonFiles STATIC
-    CmdArgs.cpp
-    CmdArgs.h
-    eyecandy.cpp
-    eyecandy.h
-    EyecandyStyles.h
-    FileIO.cpp
-    FileIO.h
-    FileList.cpp
-    FileList.h
-    Game.cpp
-    Game.h
-    GameMode.h
-    GameModeType.h
-    GameModeSettings.cpp
-    GameModeSettings.h
-    GameModeSettingsSerialization.cpp
-    GameModeSettingsSerialization.h
-    GameValues.cpp
-    GameValues.h
-    gfx.cpp
-    gfx.h
-    gfx/Color.h
-    gfx/gfxFont.cpp
-    gfx/gfxFont.h
-    gfx/gfxPalette.cpp
-    gfx/gfxPalette.h
-    gfx/gfxSDL.cpp
-    gfx/gfxSDL.h
-    gfx/gfxSprite.cpp
-    gfx/gfxSprite.h
-    global.cpp
-    input.cpp
-    input.h
-    joystick.cpp
-    joystick.h
-    linfunc.cpp
-    linfunc.h
-    map.cpp
-    map.h
-    map/MapReader.cpp
-    map/MapReader.h
-    map/MapReader15xx.cpp
-    map/MapReader16xx.cpp
-    map/MapReader17xx.cpp
-    map/MapReader18xx.cpp
-    map/MapReaderConstants.h
-    math/Vec2.h
-    MapList.cpp
-    MapList.h
-    MatchTypes.h
-    MovingPlatformPaths.h
-    MovingPlatformPaths.cpp
-    ObjectBase.cpp
-    ObjectBase.h
-    path.cpp
-    path.h
-    RandomNumberGenerator.cpp
-    RandomNumberGenerator.h
-    ResourceManager.cpp
-    ResourceManager.h
-    sfx.cpp
-    sfx.h
-    TilesetManager.cpp
-    TilesetManager.h
-    TileTypes.cpp
-    TileTypes.h
-    TomlConfig.h
-    uicontrol.cpp
-    uicontrol.h
-    uimenu.cpp
-    uimenu.h
-    Version.h
-    WorldTourStop.cpp
-    WorldTourStop.h
-    util/ContainerHelpers.h
-    util/Grid.h
-    util/DirIterator.cpp
-    util/DirIterator.h
-    util/SdlHelpers.cpp
-    util/SdlHelpers.h
-)
-
-add_subdirectory(ui)
-target_compile_features(CommonFiles PUBLIC cxx_std_20)
-target_compile_definitions(CommonFiles PUBLIC
-    GIT_REVISION="${SMW_GIT_REVISION}"
-    GIT_DATE="${SMW_GIT_DATE}"
-)
-
-if (SDL2_FORCE_GLES)
-    target_compile_definitions(CommonFiles PUBLIC SDL2_FORCE_GLES)
-endif()
-
-target_link_libraries(CommonFiles
-    SDL3::SDL3
-    SDL3_image::SDL3_image
-    SDL3_mixer::SDL3_mixer
-    toml11::toml11
+target_sources(CommonFiles PRIVATE
+    MenuCode.h
+    MI_Button.cpp
+    MI_Button.h
+    MI_Image.cpp
+    MI_Image.h
+    MI_ImageSelectField.cpp
+    MI_ImageSelectField.h
+    MI_MapField.cpp
+    MI_MapField.h
+    MI_MapPreview.cpp
+    MI_MapPreview.h
+    MI_ScoreText.cpp
+    MI_ScoreText.h
+    MI_SelectField.cpp
+    MI_SelectField.h
+    MI_SliderField.cpp
+    MI_SliderField.h
+    MI_Text.cpp
+    MI_Text.h
+    MI_TextField.cpp
+    MI_TextField.h
 )
