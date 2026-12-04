@@ -19,6 +19,9 @@
 #ifdef NETWORK_DISABLED
     #include "platform/network/null/NetworkLayerNULL.h"
     #define NetworkHandler NetworkLayerNULL
+#elif defined(USE_STEAM_NETWORKING)
+    #include "platform/network/steam/NetworkLayerSteam.h"
+    #define NetworkHandler NetworkLayerSteam
 #else
     #include "platform/network/enet/NetworkLayerENet.h"
     #define NetworkHandler NetworkLayerENet
@@ -28,6 +31,7 @@
 #include <cassert>
 #include <cstring>
 #include <ctime>
+#include <cstdlib>
 #include <string>
 
 NetworkHandler networkHandler;
@@ -159,7 +163,20 @@ bool net_init()
     if (!netplay.client.init())
         return false;
 
+#ifdef USE_STEAM_NETWORKING
+    // Start with the Steam persona; a saved nickname still takes precedence.
+    {
+        std::string persona = NetworkLayerSteam::personaName();
+        if (persona.size() >= NET_MAX_PLAYER_NAME_LENGTH)
+            persona.resize(NET_MAX_PLAYER_NAME_LENGTH - 1);
+        // The lobby server rejects names shorter than three characters.
+        if (persona.size() >= 3)
+            netplay.myPlayerName = persona;
+    }
+#endif
+
     net_loadServerList();
+    net_addSteamServerEntry();
 
     printf("[net] Network system initialized.\n");
     return true;
@@ -167,6 +184,9 @@ bool net_init()
 
 void net_close()
 {
+#ifdef USE_STEAM_NETWORKING
+    NetworkLayerSteam::setJoinableRoom(false);
+#endif
     net_saveServerList();
 
     net_endSession();
@@ -185,6 +205,37 @@ void net_loadServerList()
 {
     NetConfigManager config;
     config.load();
+}
+
+void net_addSteamServerEntry()
+{
+#ifdef USE_STEAM_NETWORKING
+    if (!NetworkLayerSteam::isActive())
+        return;
+
+    const std::string entry = "steam:friends";
+    for (const ServerAddress& server : netplay.savedServers) {
+        if (server.hostname == entry)
+            return;
+    }
+    ServerAddress steamEntry;
+    steamEntry.hostname = entry;
+    netplay.savedServers.push_back(steamEntry);
+#endif
+}
+
+void net_pollSteamCallbacks()
+{
+#ifdef USE_STEAM_NETWORKING
+    NetworkLayerSteam::runCallbacks();
+    std::string connectString;
+    if (NetworkLayerSteam::takePendingJoin(connectString)) {
+        if (!netplay.client.joinSteamInvite(connectString)) {
+            netplay.operationInProgress = false;
+            printf("[steam] Could not process friend join request: %s\n", connectString.c_str());
+        }
+    }
+#endif
 }
 
 /****************************
@@ -240,6 +291,7 @@ void net_endSession()
 NetClient::NetClient()
     : foreign_lobbyserver(NULL)
     , foreign_gamehost(NULL)
+    , pendingSteamRoomID(0)
     , uiRoomList(NULL)
 {
     //printf("NetClient::ctor\n");
@@ -282,6 +334,10 @@ void NetClient::update()
 void NetClient::stop() // endSession
 {
     //printf("NetClient::stop\n");
+    pendingSteamRoomID = 0;
+#ifdef USE_STEAM_NETWORKING
+    NetworkLayerSteam::setJoinableRoom(false);
+#endif
     local_gamehost.stop();
 
     if (netplay.connectSuccessful)
@@ -318,12 +374,87 @@ void NetClient::setRoomListUIControl(MI_NetworkListScroll* control)
 
 bool NetClient::sendConnectRequestToSelectedServer()
 {
+    if (netplay.selectedServerIndex >= netplay.savedServers.size())
+        return false;
+
     ServerAddress* selectedServer = &netplay.savedServers[netplay.selectedServerIndex];
+    if (selectedServer->hostname == "steam:friends") {
+#ifdef USE_STEAM_NETWORKING
+        if (!NetworkLayerSteam::isActive())
+            return false;
+        lastSentMessage.packageType = 0;
+        lastReceivedMessage.packageType = 0;
+        lastSentMessage.timestamp = 0;
+        lastReceivedMessage.timestamp = 0;
+        netplay.operationInProgress = true;
+        printf("[steam] Waiting for a Steam friend to invite you...\n");
+        return true;
+#else
+        return false;
+#endif
+    }
+
     if (!connectLobby(selectedServer->hostname.c_str()))
         return false;
 
     netplay.operationInProgress = true;
     return true;
+}
+
+bool NetClient::joinSteamInvite(const std::string& connectString)
+{
+#ifdef USE_STEAM_NETWORKING
+    const std::string prefix = "smw://";
+    if (connectString.compare(0, prefix.size(), prefix) != 0)
+        return false;
+
+    const std::string endpointAndRoom = connectString.substr(prefix.size());
+    const std::string::size_type slash = endpointAndRoom.find('/');
+    if (slash == std::string::npos)
+        return false;
+
+    const std::string endpoint = endpointAndRoom.substr(0, slash);
+    const std::string roomText = endpointAndRoom.substr(slash + 1);
+    const std::string::size_type colon = endpoint.rfind(':');
+    if (colon == std::string::npos || colon == 0 || colon + 1 >= endpoint.size())
+        return false;
+
+    const std::string portText = endpoint.substr(colon + 1);
+    char* roomEnd = NULL;
+    const unsigned long roomID = strtoul(roomText.c_str(), &roomEnd, 10);
+    char* portEnd = NULL;
+    const unsigned long port = strtoul(portText.c_str(), &portEnd, 10);
+    if (!roomEnd || *roomEnd != '\0' || roomID == 0 || roomID > UINT32_MAX
+        || !portEnd || *portEnd != '\0' || port == 0 || port > UINT16_MAX)
+        return false;
+
+    const std::string hostname = endpoint.substr(0, colon);
+    if (hostname.empty())
+        return false;
+
+    if (!netplay.active) {
+        if (!net_startSession())
+            return false;
+    }
+    else if (foreign_lobbyserver || netplay.currentRoom.roomID) {
+        net_endSession();
+        if (!net_startSession())
+            return false;
+    }
+
+    pendingSteamRoomID = static_cast<uint32_t>(roomID);
+    netplay.operationInProgress = true;
+    if (!connectLobby(hostname.c_str(), static_cast<uint16_t>(port))) {
+        pendingSteamRoomID = 0;
+        netplay.operationInProgress = false;
+        return false;
+    }
+    printf("[steam] Joining room %lu via %s\n", roomID, endpoint.c_str());
+    return true;
+#else
+    (void)connectString;
+    return false;
+#endif
 }
 
 void NetClient::sendGoodbye()
@@ -423,6 +554,27 @@ void NetClient::handleRoomCreatedMessage(const uint8_t* data, size_t dataLength)
     sendGameModeSettingsChangeMessage();
 
     local_gamehost.start(foreign_lobbyserver);
+#ifdef USE_STEAM_NETWORKING
+    if (foreign_lobbyserver && NetworkLayerSteam::isActive()) {
+        if (NetworkLayerSteam::canHostSteamPeers()) {
+            // Friend-join requests do not carry a room password. Do not expose
+            // password-protected rooms as joinable through Steam rich presence.
+            if (netplay.newroom_password.empty()) {
+                NetworkLayerSteam::setJoinableRoom(true, foreign_lobbyserver->addressAsString(),
+                    netplay.currentRoom.roomID, netplay.currentRoom.name);
+            }
+            else {
+                NetworkLayerSteam::setJoinableRoom(false);
+            }
+        }
+        else {
+            // Steam initialization succeeded, but the P2P listen socket did
+            // not. Tell the lobby to advertise this host as ENet-only.
+            NetPkgs::SteamIdentity noSteamHost(0);
+            sendMessageToLobbyServer(&noSteamHost, sizeof(noSteamHost));
+        }
+    }
+#endif
 }
 
 void NetClient::sendJoinRoomMessage()
@@ -444,6 +596,9 @@ void NetClient::sendJoinRoomMessage()
 
 void NetClient::sendLeaveRoomMessage()
 {
+#ifdef USE_STEAM_NETWORKING
+    NetworkLayerSteam::setJoinableRoom(false);
+#endif
     local_gamehost.stop();
 
     NetPkgs::LeaveRoom msg;
@@ -676,9 +831,28 @@ void NetClient::handleSkinChangeMessage(const uint8_t* data, size_t dataLength)
 void NetClient::handleRoomStartMessage(NetPeer& client, const uint8_t* data, size_t dataLength)
 {
     NetPkgs::GameHostInfo pkg(0);
-    memcpy(&pkg, data, sizeof(NetPkgs::GameHostInfo));
+    const size_t legacySize = sizeof(NetPkgs::GameHostInfo) - sizeof(pkg.steamID);
+    if (dataLength < legacySize) {
+        printf("[net][error] Invalid game-host info package.\n");
+        return;
+    }
+    memcpy(&pkg, data, std::min(dataLength, sizeof(pkg)));
 
-    // If the server and a player is on the same machine,
+#ifdef USE_STEAM_NETWORKING
+    if (pkg.steamID && NetworkLayerSteam::isActive()) {
+        const std::string steamHost = "steam:" + std::to_string(pkg.steamID);
+        printf("[net] Connecting to Steam game host... [%s]\n", steamHost.c_str());
+        if (connectGameHost(steamHost.c_str())) {
+            netplay.operationInProgress = true;
+            return;
+        }
+        // If Steam could not even start the connection (for example, poll
+        // group creation failed), retain the legacy IP/port fallback below.
+        printf("[net][warning] Steam connection could not be started; trying ENet.\n");
+    }
+#endif
+
+    // If the server and a player are on the same machine,
     // then the player's address will be 127.0.0.1.
     // Use the server's address in this case.
     if (pkg.host == 0x100007F)
@@ -703,17 +877,24 @@ void NetClient::handleRoomStartMessage(NetPeer& client, const uint8_t* data, siz
 void NetClient::handleExpectedClientsMessage(NetPeer& client, const uint8_t* data, size_t dataLength)
 {
     NetPkgs::PlayerInfo pkg;
-    memcpy(&pkg, data, sizeof(NetPkgs::PlayerInfo));
+    const size_t legacySize = sizeof(NetPkgs::PlayerInfo) - sizeof(pkg.steamID);
+    if (dataLength < legacySize) {
+        printf("[net][error] Invalid expected-clients package.\n");
+        return;
+    }
+    memcpy(&pkg, data, std::min(dataLength, sizeof(pkg)));
 
     uint8_t playerCount = 0;
-    uint32_t hosts[3];
-    uint16_t ports[3];
+    uint32_t hosts[3] = {};
+    uint16_t ports[3] = {};
+    uint64_t steamIDs[3] = {};
 
     printf("[net] Expecting the following clients:\n");
     for (uint8_t p = 0; p < 3; p++) {
-        if (pkg.host[p]) { // this is 0 for empty player slots
+        if (pkg.host[p] || pkg.steamID[p]) { // both are 0 for an empty slot
             hosts[playerCount] = pkg.host[p];
             ports[playerCount] = pkg.port[p];
+            steamIDs[playerCount] = pkg.steamID[p];
 
             // If the server and a player is on the same machine,
             // then the player's address will be 127.0.0.1.
@@ -726,12 +907,15 @@ void NetClient::handleExpectedClientsMessage(NetPeer& client, const uint8_t* dat
             sprintf(host_str, "%d.%d.%d.%d",
                 host_bytes[0], host_bytes[1], host_bytes[2], host_bytes[3]);
 
-            printf("  Client %d is %s:%u\n", p, host_str, pkg.port[p]);
+            if (steamIDs[playerCount])
+                printf("  Client %d is SteamID %llu\n", p, static_cast<unsigned long long>(steamIDs[playerCount]));
+            else
+                printf("  Client %d is %s:%u\n", p, host_str, pkg.port[p]);
             playerCount++;
         }
     }
 
-    local_gamehost.setExpectedPlayers(playerCount, hosts, ports);
+    local_gamehost.setExpectedPlayers(playerCount, hosts, ports, steamIDs);
 }
 
 void NetClient::handleStartSyncMessage(const uint8_t* data, size_t dataLength)
@@ -779,6 +963,15 @@ void NetClient::sendLeaveGameMessage()
         local_gamehost.update();
         // stop game host
         local_gamehost.stop();
+#ifdef USE_STEAM_NETWORKING
+        // The host returns to the room lobby after a game. It can be joined
+        // there even though the game-host P2P listener is stopped until next start.
+        if (foreign_lobbyserver && NetworkLayerSteam::isActive()
+            && netplay.newroom_password.empty()) {
+            NetworkLayerSteam::setJoinableRoom(true, foreign_lobbyserver->addressAsString(),
+                netplay.currentRoom.roomID, netplay.currentRoom.name);
+        }
+#endif
 
         //apply to local client
         setAsLastReceivedMessage(pkg.packageType);
@@ -1029,6 +1222,9 @@ void NetClient::onDisconnect(NetPeer& client)
 
     if (foreign_lobbyserver) {
         if (client == *foreign_lobbyserver) {
+#ifdef USE_STEAM_NETWORKING
+            NetworkLayerSteam::setJoinableRoom(false);
+#endif
             printf("[net] Disconnected from lobby server.\n");
             return;
         }
@@ -1075,7 +1271,25 @@ void NetClient::onReceive(NetPeer& client, const uint8_t* data, size_t dataLengt
         case NET_RESPONSE_CONNECT_OK:
             //printf("[net] Connection attempt successful.\n");
             netplay.connectSuccessful = true;
+#ifdef USE_STEAM_NETWORKING
+            // Send Steam identity as an optional extension, not by changing
+            // ClientConnection's wire layout or the protocol minor version.
+            // Older lobby servers ignore this unknown package and ENet remains usable.
+            if (NetworkLayerSteam::isActive()) {
+                const uint64_t steamID = NetworkLayerSteam::localSteamID64();
+                if (steamID) {
+                    NetPkgs::SteamIdentity identity(steamID);
+                    sendMessageToLobbyServer(&identity, sizeof(identity));
+                }
+            }
+#endif
             sendSkinChange();
+            if (pendingSteamRoomID) {
+                NetPkgs::JoinRoom joinMessage(pendingSteamRoomID, "");
+                sendMessageToLobbyServer(&joinMessage, sizeof(joinMessage));
+                pendingSteamRoomID = 0;
+                netplay.operationInProgress = true;
+            }
             break;
 
         case NET_RESPONSE_CONNECT_DENIED:
@@ -1246,11 +1460,11 @@ bool NetClient::sendTo(NetPeer*& peer, const void* data, int dataLength, bool re
     assert(dataLength >= 3);
 
     if (reliable) {
-        if (!peer->send(data, dataLength))
+        if (!peer->sendReliable(data, dataLength))
             return false;
     }
     else {
-        if (!peer->sendReliable(data, dataLength))
+        if (!peer->send(data, dataLength))
             return false;
     }
 
@@ -1402,8 +1616,13 @@ void NetGameHost::onConnect(NetPeer* new_player)
 
     bool valid_address = false;
     for (unsigned short c = 0; c < expected_client_count && !valid_address; c++) {
-        if (incoming == expected_clients[c])
+        if (expected_clients[c].steamID) {
+            if (new_player->getPlayerID() == expected_clients[c].steamID)
+                valid_address = true;
+        }
+        else if (incoming == expected_clients[c]) {
             valid_address = true;
+        }
     }
 
     // Intruder alert
@@ -1478,6 +1697,9 @@ void NetGameHost::onReceive(NetPeer& player, const uint8_t* data, size_t dataLen
 void NetGameHost::sendStartRoomMessage()
 {
     assert(foreign_lobbyserver);
+#ifdef USE_STEAM_NETWORKING
+    NetworkLayerSteam::setJoinableRoom(false);
+#endif
 
     NetPkgs::StartRoom pkg;
     foreign_lobbyserver->sendReliable(&pkg, sizeof(NetPkgs::StartRoom));
@@ -1520,24 +1742,35 @@ void NetGameHost::handleSyncOKMessage(const NetPeer& player, const uint8_t* data
     }
 }
 
-void NetGameHost::setExpectedPlayers(uint8_t count, uint32_t* hosts, uint16_t* ports)
+void NetGameHost::setExpectedPlayers(uint8_t count, uint32_t* hosts, uint16_t* ports, uint64_t* steamIDs)
 {
     assert(count);
     assert(hosts);
     assert(ports);
+    assert(steamIDs);
+
+#ifdef USE_STEAM_NETWORKING
+    const bool useSteamPeers = NetworkLayerSteam::canHostSteamPeers();
+#else
+    const bool useSteamPeers = false;
+#endif
 
     expected_client_count = count;
     for (unsigned short c = 0; c < count; c++) {
-        assert(hosts[c]);
-        assert(ports[c]);
+        assert(steamIDs[c] || (hosts[c] && ports[c]));
         expected_clients[c].host = hosts[c];
         expected_clients[c].port = ports[c];
+        // If this host could not initialize Steam, it must retain the legacy
+        // ENet/NAT path even when a remote participant reported a SteamID.
+        expected_clients[c].steamID = useSteamPeers ? steamIDs[c] : 0;
     }
 
     printf("[net] Game starts soon, waiting for %d players.\n", expected_client_count);
 
-    for (unsigned short c = 0; c < expected_client_count; c++)
-        networkHandler.natPunch(expected_clients[c].host, expected_clients[c].port);
+    for (unsigned short c = 0; c < expected_client_count; c++) {
+        if (!expected_clients[c].steamID)
+            networkHandler.natPunch(expected_clients[c].host, expected_clients[c].port);
+    }
 }
 
 void NetGameHost::sendStartGameMessage()

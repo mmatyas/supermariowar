@@ -21,6 +21,8 @@ bool net_init();
 void net_close();
 void net_saveServerList();
 void net_loadServerList();
+void net_pollSteamCallbacks();
+void net_addSteamServerEntry();
 
 // called on network session start/end
 bool net_startSession();
@@ -125,10 +127,11 @@ class NetGameHost : public NetworkEventHandler
         struct RawPlayerAddress {
             uint32_t host;
             uint16_t port;
+            uint64_t steamID;
             bool sync_ok;
 
             RawPlayerAddress() { reset(); }
-            void reset() { host = 0; port = 0; sync_ok = false; }
+            void reset() { host = 0; port = 0; steamID = 0; sync_ok = false; }
 
             bool operator==(const RawPlayerAddress& other) const {
                 if (host == other.host && port == other.port)
@@ -154,7 +157,7 @@ class NetGameHost : public NetworkEventHandler
         void sendStartGameMessage();
         void sendSyncMessages();
         void handleSyncOKMessage(const NetPeer&, const uint8_t*, size_t);
-        void setExpectedPlayers(uint8_t count, uint32_t* hosts, uint16_t* ports);
+        void setExpectedPlayers(uint8_t count, uint32_t* hosts, uint16_t* ports, uint64_t* steamIDs);
 
         // P3. Play
         void sendLocalInput();
@@ -191,6 +194,7 @@ class NetClient : public NetworkEventHandler
 
         // P1. Connect
         bool sendConnectRequestToSelectedServer();
+        bool joinSteamInvite(const std::string& connectString);
 
         // P2. Join room
         void requestRoomList();
@@ -218,6 +222,7 @@ class NetClient : public NetworkEventHandler
     private:
         NetPeer* foreign_lobbyserver;
         NetPeer* foreign_gamehost;
+        uint32_t pendingSteamRoomID;
 
         MI_NetworkListScroll* uiRoomList;
 
