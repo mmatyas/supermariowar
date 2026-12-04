@@ -1,0 +1,134 @@
+name: Build - Windows with Steam
+
+on:
+  push:
+    branches:
+      - steam-netplay
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  msvc-steam:
+    name: MSVC x64 + Steam Networking
+    runs-on: windows-latest
+    env:
+      STEAMWORKS_SDK_URL: ${{ secrets.STEAMWORKS_SDK_URL }}
+      STEAMWORKS_SDK_SHA256: ${{ secrets.STEAMWORKS_SDK_SHA256 }}
+      STEAM_APP_ID: "480"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - name: Configure MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Download Steamworks SDK
+        shell: pwsh
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:STEAMWORKS_SDK_URL)) {
+            throw "Missing repository secret STEAMWORKS_SDK_URL. Provide an authorized Steamworks SDK archive URL; the SDK is not redistributed by this repository."
+          }
+
+          New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\steamworks" | Out-Null
+          $archive = "$env:RUNNER_TEMP\steamworks-sdk.zip"
+          Invoke-WebRequest -Uri $env:STEAMWORKS_SDK_URL -OutFile $archive
+          if ([string]::IsNullOrWhiteSpace($env:STEAMWORKS_SDK_SHA256)) {
+            throw "Missing repository secret STEAMWORKS_SDK_SHA256. Pin the authorized SDK archive with its SHA-256 checksum."
+          }
+          $actualHash = (Get-FileHash -Path $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          $expectedHash = $env:STEAMWORKS_SDK_SHA256.Trim().ToLowerInvariant()
+          if ($actualHash -ne $expectedHash) {
+            throw "Steamworks SDK SHA-256 mismatch. Expected $expectedHash, got $actualHash."
+          }
+          Expand-Archive -Path $archive -DestinationPath "$env:RUNNER_TEMP\steamworks" -Force
+
+          $header = Get-ChildItem -Path "$env:RUNNER_TEMP\steamworks" -Filter steam_api.h -Recurse |
+            Where-Object { $_.FullName -match '[\\/]public[\\/]steam[\\/]steam_api\.h$' } |
+            Select-Object -First 1
+          if ($null -eq $header) {
+            throw "The downloaded archive does not contain public/steam/steam_api.h."
+          }
+
+          $sdkRoot = $header.Directory.Parent.Parent.FullName
+          "STEAMWORKS_SDK_DIR=$sdkRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Using Steamworks SDK at $sdkRoot"
+
+      - name: Download SDL development libraries
+        shell: pwsh
+        run: |
+          $libs = Join-Path $env:GITHUB_WORKSPACE "libs"
+          New-Item -ItemType Directory -Force -Path $libs | Out-Null
+
+          $packages = @(
+            @{ Name = "SDL3"; Url = "https://www.libsdl.org/release/SDL3-devel-3.4.18-VC.zip" },
+            @{ Name = "SDL3_image"; Url = "https://www.libsdl.org/projects/SDL_image/release/SDL3_image-devel-3.4.8-VC.zip" },
+            @{ Name = "SDL3_mixer"; Url = "https://www.libsdl.org/projects/SDL_mixer/release/SDL3_mixer-devel-3.2.4-VC.zip" }
+          )
+
+          foreach ($package in $packages) {
+            $archive = Join-Path $env:RUNNER_TEMP "$($package.Name).zip"
+            $extract = Join-Path $env:RUNNER_TEMP "$($package.Name)-extract"
+            Invoke-WebRequest -Uri $package.Url -OutFile $archive
+            if (Test-Path $extract) { Remove-Item $extract -Recurse -Force }
+            Expand-Archive -Path $archive -DestinationPath $extract -Force
+            $root = Get-ChildItem -Path $extract -Directory | Select-Object -First 1
+            if ($null -eq $root) { throw "Could not extract $($package.Name)" }
+            Copy-Item -Path (Join-Path $root.FullName "*") -Destination $libs -Recurse -Force
+          }
+
+      - name: Configure
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DSMW_INSTALL_PORTABLE=ON `
+            -DBUILD_TESTS=OFF `
+            -DUSE_STEAM=ON `
+            -DSTEAM_APP_ID=$env:STEAM_APP_ID `
+            "-DSTEAMWORKS_SDK_DIR=$env:STEAMWORKS_SDK_DIR" `
+            -DCMAKE_PREFIX_PATH=libs `
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $package = Join-Path $env:GITHUB_WORKSPACE "supermariowar"
+          cmake --install build --prefix $package --strip --config Release
+
+          Remove-Item (Join-Path $package "include") -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item (Join-Path $package "lib") -Recurse -Force -ErrorAction SilentlyContinue
+          $dependencyDlls = @(Get-ChildItem "libs/lib/x64/*.dll")
+          if ($dependencyDlls.Count -eq 0) { throw "No SDL runtime DLLs were found in libs/lib/x64." }
+          foreach ($dll in $dependencyDlls) {
+            Copy-Item -LiteralPath $dll.FullName -Destination $package -Force
+          }
+
+          foreach ($dll in @("SDL3.dll", "SDL3_image.dll", "SDL3_mixer.dll")) {
+            if (!(Test-Path (Join-Path $package $dll))) { throw "$dll is missing from the package." }
+          }
+          if (!(Test-Path (Join-Path $package "smw.exe"))) { throw "smw.exe is missing from the install package." }
+          if (!(Test-Path (Join-Path $package "smw-server.exe"))) { throw "smw-server.exe is missing from the install package." }
+          if (!(Test-Path (Join-Path $package "steam_api64.dll"))) { throw "steam_api64.dll is missing from the install package." }
+          if (!(Test-Path (Join-Path $package "steam_appid.txt"))) { throw "steam_appid.txt is missing from the install package." }
+
+          $archive = "supermariowar_windows_steam.zip"
+          if (Test-Path $archive) { Remove-Item $archive -Force }
+          7z a -tzip $archive "$package\*" | Out-Null
+          Write-Host "Created $archive"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: supermariowar_windows_steam
+          path: supermariowar_windows_steam.zip
+          if-no-files-found: error
+          compression-level: 0
